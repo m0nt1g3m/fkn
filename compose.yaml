@@ -1,5 +1,3 @@
-version: "2.1"
-
 services:
   nginx:
     image: nginx:1.27-alpine
@@ -46,6 +44,8 @@ services:
 
   db:
     image: postgres:16-alpine
+    ports:
+      - 5432:5432
     environment:
       POSTGRES_DB: ${DB_DATABASE:-fkn}
       POSTGRES_USER: ${DB_USERNAME:-fkn}
