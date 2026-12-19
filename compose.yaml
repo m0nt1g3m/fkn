@@ -1,20 +1,10 @@
 services:
-  nginx:
-    image: nginx:1.27-alpine
-    ports:
-      - "${SHOP_BIND_IP:-0.0.0.0}:${SHOP_PORT:-80}:80"
-    volumes:
-      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./public:/var/www/html/public:ro
-    depends_on:
-      php:
-        condition: service_healthy
-    restart: unless-stopped
-
-  php:
+  app:
     build:
       context: .
       dockerfile: docker/Dockerfile
+    ports:
+      - "${SHOP_BIND_IP:-0.0.0.0}:${SHOP_PORT:-80}:8080"
     environment:
       APP_NAME: Tiho
       APP_ENV: production
@@ -35,7 +25,7 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 8080) ? 0 : 1);"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -45,7 +35,7 @@ services:
   db:
     image: postgres:16-alpine
     ports:
-      - 5432:5432
+      - "${DB_BIND_IP:-0.0.0.0}:${DB_EXPOSE_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: ${DB_DATABASE:-fkn}
       POSTGRES_USER: ${DB_USERNAME:-fkn}
@@ -59,7 +49,6 @@ services:
       retries: 20
       start_period: 5s
     restart: unless-stopped
-
 
 volumes:
   pgdata:
