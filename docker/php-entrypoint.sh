@@ -14,6 +14,10 @@ esac
 
 sed "s/__PORT__/${PORT}/g" /etc/nginx/fkn-site.conf.template > /etc/nginx/conf.d/default.conf
 
+compiled_view_path="${VIEW_COMPILED_PATH:-/var/www/html/storage/framework/views}"
+mkdir -p "$compiled_view_path"
+chown -R www-data:www-data "$compiled_view_path"
+
 run_db_init() {
     php <<'PHP'
 <?php
