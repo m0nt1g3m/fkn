@@ -1,248 +1,371 @@
-# Тихий — интернет-магазин (Laravel + PostgreSQL + Nginx + Docker)
+# Тихий — интернет-магазин на Laravel
 
-Проект запускается в двух контейнерах:
+Laravel-приложение с PostgreSQL, Nginx и PHP-FPM. Проект можно запустить двумя способами:
 
-- `app` — Nginx + PHP 8.4 FPM с приложением Laravel в одном образе (он же используется для Serverless Containers); при старте автоматически выполняет миграции и заполняет каталог товарами;
-- `db` — PostgreSQL 16 с данными в томе `pgdata`.
+- **на сервере (VPS) через Docker Compose** — приложение и PostgreSQL в отдельных контейнерах;
+- **в Yandex Serverless Containers** — один контейнер с приложением и внешняя Managed PostgreSQL.
+
+В обоих случаях используется один и тот же `docker/Dockerfile`.
+
+## Состав
+
+- `app` — Nginx + PHP 8.4-FPM + Laravel в одном образе. Внутри контейнера приложение слушает порт `8080`.
+- `db` — PostgreSQL 16. Данные хранятся в Docker-томе `pgdata`.
+
+При старте `app` автоматически выполняет миграции и заполняет каталог товарами. Это делает entrypoint `docker/php-entrypoint.sh`.
+
+---
+
+# Вариант 1. Запуск на сервере (VPS)
 
 ## Требования
 
-- Сервер на Linux с выделенным (белым) IP-адресом;
-- установленные Docker и Docker Compose;
-- открытый входящий TCP-порт **80** (в firewall и/или security group облака).
+- Linux-сервер с публичным IP;
+- Docker и Docker Compose;
+- открытый входящий TCP-порт **80** (или другой, если измените `SHOP_PORT`) в firewall и security group облака.
 
-Установка Docker (Debian/Ubuntu/Astra Linux):
+## 1. Установка Docker
+
+Для Ubuntu/Debian:
 
 ```bash
 sudo apt update
-sudo apt upgrade -y
-sudo apt update
-sudo apt install ca-certificates curl
+sudo apt install -y ca-certificates curl
+
 sudo install -m 0755 -d /etc/apt/keyrings
 sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc
-sudo tee /etc/apt/sources.list.d/docker.sources <<EOF
-Types: deb
-URIs: https://download.docker.com/linux/ubuntu
-Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
-Components: stable
-Architectures: $(dpkg --print-architecture)
-Signed-By: /etc/apt/keyrings/docker.asc
-EOF
+
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | \
+  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
 
 sudo apt update
-sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo groupadd docker
-sudo usermod -aG docker $USER
-newgrp docker
-sudo systemctl start docker
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
 sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"
 ```
 
-## Запуск
+После `usermod` **переподключитесь к серверу по SSH**, чтобы применилась группа `docker`. Проверьте:
+
+```bash
+docker --version
+docker compose version
+docker info
+```
+
+`docker info` должен работать без `sudo`. Если пишет `permission denied`, значит вы ещё не переподключились или пользователь не добавлен в группу `docker`.
+
+## 2. Клонирование проекта
 
 ```bash
 git clone https://github.com/m0nt1g3m/fkn.git
 cd fkn
 ```
 
-## Изменение .env
-```
-cp .env.example .env
-sudo nano .env
-```
+## 3. Настройка `.env`
 
-В `.env` нужно указать:
- - в `APP_URL` бeлый ip-адрес (например, `http://0.0.0.0`), пароль БД и порт;
- - в `SHOP_BIND_IP` 
-
-
-```
-sudo docker compose up -d --build
-```
-
-
-Отдельно создавать `.env` не обязательно: в `compose.yaml` уже заданы рабочие значения по умолчанию. При желании можно создать свой файл окружения:
+Создайте `.env` из примера:
 
 ```bash
 cp .env.example .env
+chmod 600 .env
 nano .env
 ```
 
-В `.env` можно указать свой `APP_URL` (например, `http://<БЕЛЫЙ_IP_СЕРВЕРА>`), пароль БД и порт. После изменения `.env` перезапустите контейнеры:
+### Что обязательно изменить
+
+| Переменная | Что указать |
+|---|---|
+| `APP_KEY` | Уникальный ключ приложения. Не оставляйте значение из примера. |
+| `APP_URL` | Публичный адрес сайта: `http://<IP_СЕРВЕРА>` или `https://<ДОМЕН>`, без слэша в конце. |
+| `DB_PASSWORD` | Сложный пароль. Он используется и приложением, и контейнером PostgreSQL. |
+| `DB_BIND_IP` | Рекомендуется `127.0.0.1`, чтобы PostgreSQL не был доступен из интернета. |
+| `SHOP_PORT` | `80`, если порт свободен. Если 80 занят — например, `8080`. |
+| `SHOP_BIND_IP` | `0.0.0.0`, чтобы сайт был доступен по публичному IP. |
+
+Сгенерировать `APP_KEY`:
 
 ```bash
-sudo docker compose up -d
+printf 'base64:%s\n' "$(openssl rand -base64 32)"
 ```
 
-## Проверка
+Скопируйте результат в `.env`:
+
+```env
+APP_KEY=base64:полученный-ключ
+```
+
+Сгенерировать пароль БД:
 
 ```bash
-sudo docker compose ps
-sudo docker compose logs -f app
-sudo docker compose logs -f db
+openssl rand -hex 24
 ```
 
-Оба сервиса (`db`, `app`) должны быть в статусе `Up` (у `db` — `healthy`). Если сайт сразу после старта отдаёт 502, подождите несколько секунд: `app` выполняет миграции и сиды.
+Используйте hex-пароль без символов `$`, `#` и кавычек — так проще для `.env` и Compose.
 
-Проверить приложение из консоли сервера:
+### Рекомендуемый `.env` для сервера
+
+```env
+APP_NAME=Tiho
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=base64:СГЕНЕРИРОВАННЫЙ_КЛЮЧ
+APP_URL=http://IP_СЕРВЕРА
+
+DB_CONNECTION=pgsql
+DB_HOST=db
+DB_PORT=5432
+DB_DATABASE=fkn
+DB_USERNAME=fkn
+DB_PASSWORD=СГЕНЕРИРОВАННЫЙ_ПАРОЛЬ
+DB_SSLMODE=prefer
+
+SESSION_DRIVER=file
+CACHE_STORE=file
+QUEUE_CONNECTION=sync
+LOG_CHANNEL=stderr
+
+SHOP_BIND_IP=0.0.0.0
+SHOP_PORT=80
+
+DB_BIND_IP=127.0.0.1
+DB_EXPOSE_PORT=5432
+
+DB_INIT=1
+DB_CONNECT_ATTEMPTS=10
+```
+
+Что важно не менять для локальной БД в Compose:
+
+- `DB_HOST=db` — это имя сервиса PostgreSQL внутри Docker-сети;
+- `DB_PORT=5432` — внутренний порт PostgreSQL;
+- `DB_DATABASE=fkn`, `DB_USERNAME=fkn` — значения по умолчанию;
+- `APP_ENV=production`, `APP_DEBUG=false` — на публичном сервере debug должен быть выключен.
+
+Файл `.env` **не попадает в Docker-образ**: он исключён в `.dockerignore`. Compose читает его при запуске контейнеров.
+
+### Если база уже создавалась
+
+Если том `pgdata` уже существует, изменение `DB_PASSWORD`, `DB_DATABASE` или `DB_USERNAME` в `.env` само по себе не изменит пользователя/базу внутри PostgreSQL. Для чистого стенда:
+
+```bash
+docker compose down -v
+```
+
+Команда удалит контейнеры **вместе с данными БД**. Если данные нужны, сначала сделайте резервную копию, а пароль меняйте внутри PostgreSQL через `ALTER USER`.
+
+## 4. Запуск
+
+```bash
+docker compose config --quiet
+docker compose up -d --build
+```
+
+Первый запуск занимает несколько минут: собирается образ, запускается PostgreSQL, затем `app` выполняет миграции и сиды.
+
+Проверить состояние:
+
+```bash
+docker compose ps
+docker compose logs -f app
+docker compose logs -f db
+```
+
+Оба сервиса должны быть `Up`, у `db` — статус `healthy`. Если сайт сразу отдаёт `502`, подождите несколько секунд, пока `app` завершит миграции.
+
+Проверить приложение с сервера:
 
 ```bash
 curl -I http://127.0.0.1/
 ```
 
-Снаружи сайт должен открываться по `http://<БЕЛЫЙ_IP_СЕРВЕРА>/`.
+Снаружи откройте:
 
-## Доступ к БД снаружи
-
-Порт PostgreSQL проброшен на хост и по умолчанию слушает все интерфейсы:
-
-```yaml
-ports:
-  - "${DB_BIND_IP:-0.0.0.0}:${DB_EXPOSE_PORT:-5432}:5432"
+```text
+http://<IP_СЕРВЕРА>/
 ```
 
-Параметры можно переопределить в `.env`:
+Если изменили `SHOP_PORT`, добавьте порт в URL.
+
+## 5. Обновление приложения
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Данные PostgreSQL сохраняются в томе `pgdata`.
+
+После первого успешного запуска можно отключить автоматические миграции и сиды, чтобы ускорить старт:
+
+```env
+DB_INIT=0
+```
+
+Затем:
+
+```bash
+docker compose up -d
+```
+
+Если позже появились новые миграции, временно верните `DB_INIT=1` и перезапустите `app`.
+
+## 6. Остановка и удаление
+
+Остановить контейнеры, сохранив базу:
+
+```bash
+docker compose down
+```
+
+Остановить и удалить контейнеры вместе с томом базы:
+
+```bash
+docker compose down -v
+```
+
+## 7. Доступ к PostgreSQL
+
+По умолчанию в примере выше PostgreSQL слушает только `127.0.0.1` на сервере. Это безопасный вариант. Подключиться к нему можно через SSH-туннель:
+
+```bash
+ssh -L 5432:127.0.0.1:5432 yandex-cloud@<IP_СЕРВЕРА>
+```
+
+Затем на своей машине:
+
+```bash
+psql -h 127.0.0.1 -p 5432 -U fkn -d fkn
+```
+
+Если нужен прямой доступ снаружи, измените:
 
 ```env
 DB_BIND_IP=0.0.0.0
 DB_EXPOSE_PORT=5432
 ```
 
-Подключение: хост `<IP_СЕРВЕРА>`, порт `5432`, база/пользователь/пароль из `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`.
+и откройте порт в security group/firewall только для своих IP. Не оставляйте PostgreSQL с паролем по умолчанию открытым в интернет.
 
-**Важно:** не оставляйте БД с паролем по умолчанию открытой в интернет. Задайте сложный `DB_PASSWORD`, а доступ ограничьте firewall, например:
+## 8. Резервная копия БД
 
 ```bash
-sudo ufw allow from <ВАШ_IP> to any port 5432 proto tcp
-sudo ufw deny 5432/tcp
+docker compose exec -T db pg_dump -U fkn -d fkn > backup-$(date +%F).sql
 ```
 
-Чтобы БД была доступна только с самого сервера, укажите `DB_BIND_IP=127.0.0.1` в `.env` и перезапустите: `sudo docker compose up -d`.
-
-## Остановка и обновление
-
-Остановить контейнеры (данные БД сохранятся в томе `pgdata`):
+Восстановление:
 
 ```bash
-sudo docker compose down
-```
-
-Обновить проект из репозитория и пересобрать:
-
-```bash
-git pull
-sudo docker compose up -d --build
-```
-
-Полностью удалить контейнеры вместе с базой данных:
-
-```bash
-sudo docker compose down -v
+cat backup-YYYY-MM-DD.sql | docker compose exec -T db psql -U fkn -d fkn
 ```
 
 ## Возможные проблемы
 
-- **Порт 80 занят** (например, Apache/Nginx на хосте): остановите службу на хосте или укажите другой порт в `.env`:
-  ```env
-  SHOP_BIND_IP=0.0.0.0
-  SHOP_PORT=8080
+- **`permission denied` при работе с Docker** — пользователь не в группе `docker` или не переподключился после `usermod`.
+- **Порт 80 занят** — укажите `SHOP_PORT=8080` в `.env`, откройте 8080 в security group и запустите `docker compose up -d`.
+- **Сайт не открывается снаружи** — проверьте входящее правило TCP 80/8080 в security group облака и firewall сервера.
+- **`Database initialization failed after N attempts`** — проверьте `docker compose logs db`, что контейнер `db` стал `healthy`, и что `DB_PASSWORD` в `.env` совпадает с паролем, с которым создавалась база.
+- **`APP_KEY environment variable is required`** — в `.env` не задан `APP_KEY`; сгенерируйте его командой выше.
+- **Изменения в `.env` не применились** — пересоздайте контейнеры:
+
+  ```bash
+  docker compose up -d --force-recreate
   ```
-  Тогда сайт будет доступен по `http://<БЕЛЫЙ_IP>:8080/`.
-- **Сайт не открывается снаружи**: проверьте, что порт 80 открыт в firewall/security group и контейнер `app` слушает `0.0.0.0:80` (`sudo docker compose ps`).
-- **Ошибка подключения к БД**: убедитесь, что контейнер `db` стал `healthy` (`sudo docker compose logs db`).
-- **Нужно посмотреть ошибки Laravel**: `sudo docker compose logs app`.
 
-## Деплой в Yandex Serverless Containers
+- **Нужно посмотреть ошибки Laravel** — `docker compose logs -f app`.
 
-Serverless Containers запускает **один контейнер** (без `docker compose` и без контейнера `postgres`).
-Используется тот же образ из `docker/Dockerfile`: он содержит nginx + PHP-FPM + Laravel и слушает
-порт из переменной `PORT`, которую сервис выставляет сам. PostgreSQL выносится в Managed Service for
-PostgreSQL, а параметры подключения передаются переменными окружения ревизии — файл `.env`
-в образ не попадает (`.env*` исключён в `.dockerignore`).
+---
 
-### 1. Сборка и push образа в Container Registry
+# Вариант 2. Yandex Serverless Containers
+
+В Serverless Containers используется **только контейнер приложения**. PostgreSQL выносится в Yandex Managed Service for PostgreSQL.
+
+Важно: **файл `.env` в этом варианте не используется**. Он исключён из Docker-образа, а все параметры передаются переменными окружения ревизии контейнера (или секретами Lockbox).
+
+## 1. Сборка и push образа
 
 ```bash
-# ID реестра из консоли (реестр yandex-cloud)
-REGISTRY_ID=crphfm0vno3gah49dscg
+REGISTRY_ID=<ID_РЕЕСТРА>
 IMAGE=cr.yandex/$REGISTRY_ID/fkn:latest
 
-# на Mac с Apple Silicon обязателен --platform linux/amd64
-docker build --platform linux/amd64 -f docker/Dockerfile -t "$IMAGE" .
-
-# аутентификация: через yc CLI (credential helper)
-yc container registry configure-docker
-# или через IAM-токен
-# yc iam create-token | docker login --username iam --password-stdin cr.yandex
+docker buildx build \
+  --platform linux/amd64 \
+  --provenance=false \
+  --sbom=false \
+  --output type=docker \
+  -f docker/Dockerfile \
+  -t "$IMAGE" \
+  .
 
 docker push "$IMAGE"
 ```
 
-### 2. Managed PostgreSQL
-
-1. Создайте кластер Managed Service for PostgreSQL (PostgreSQL 16, та же папка/облако).
-2. Создайте БД `fkn` и пользователя `fkn` с паролем.
-3. Скопируйте FQDN хоста-мастера, порт подключения — `6432` (пулер Odyssey).
-4. Доступ из контейнера:
-   - **через VPC**: в группе безопасности кластера добавьте входящее правило TCP `6432`
-     с источником `198.19.0.0/16`; сеть кластера укажите в `--network-id` при деплое ревизии
-     (в сети должны быть подсети во всех зонах доступности);
-   - **без VPC**: включите публичный доступ к хостам кластера и не указывайте `--network-id`.
-
-### 3. Сервисный аккаунт и контейнер
+Для авторизации Docker в Container Registry:
 
 ```bash
-yc iam service-account create --name fkn-sa
-SA_ID=<id-сервисного-аккаунта>
-yc container registry add-access-binding --id crphfm0vno3gah49dscg \
-  --role container-registry.images.puller --service-account-id "$SA_ID"
-
-yc serverless container create --name fkn
+yc container registry configure-docker
 ```
 
-### 4. Ревизия контейнера
+`docker push` выполняйте **без `sudo`**: credential helper `yc` настраивается в домашнем каталоге пользователя, а не в `/root`.
 
-Сгенерируйте уникальный `APP_KEY`:
+## 2. Managed PostgreSQL
 
-```bash
-openssl rand -base64 32
+1. Создайте кластер Managed Service for PostgreSQL.
+2. Создайте базу `fkn` и пользователя `fkn`.
+3. Возьмите FQDN хоста-мастера.
+4. Для подключения из Serverless Containers используйте порт `6432` (пулер Odyssey) и `DB_SSLMODE=require`.
+5. Если контейнер работает в VPC, разрешите входящий TCP `6432` из `198.19.0.0/16` в группе безопасности кластера.
+
+## 3. Переменные ревизии
+
+Пример переменных для ревизии:
+
+```env
+APP_NAME=Tiho
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=base64:СГЕНЕРИРОВАННЫЙ_КЛЮЧ
+APP_URL=https://<CONTAINER_ID>.containers.yandexcloud.net
+
+DB_CONNECTION=pgsql
+DB_HOST=<FQDN_ХОСТА_MANAGED_POSTGRESQL>
+DB_PORT=6432
+DB_DATABASE=fkn
+DB_USERNAME=fkn
+DB_PASSWORD=<ПАРОЛЬ>
+DB_SSLMODE=require
+
+SESSION_DRIVER=cookie
+CACHE_STORE=database
+QUEUE_CONNECTION=sync
+LOG_CHANNEL=stderr
+VIEW_COMPILED_PATH=/tmp/views
+DB_INIT=1
 ```
 
-Задеплойте ревизию (значения подставьте свои; `APP_KEY=base64:...`,
-`APP_URL=https://<container-id>.containers.yandexcloud.net`):
+`PORT` вручную задавать не нужно: его выставляет платформа Serverless Containers.
 
-```bash
-yc serverless container revision deploy \
-  --container-name fkn \
-  --image cr.yandex/crphfm0vno3gah49dscg/fkn:latest \
-  --service-account-id "$SA_ID" \
-  --network-id "$NETWORK_ID" \
-  --port 8080 \
-  --cores 1 --memory 512MB \
-  --concurrency 8 --execution-timeout 30s \
-  --environment "APP_NAME=Tiho,APP_ENV=production,APP_DEBUG=false,APP_KEY=base64:<ваш-ключ>,APP_URL=https://<container-id>.containers.yandexcloud.net,DB_CONNECTION=pgsql,DB_HOST=<fqdn-хоста>,DB_PORT=6432,DB_DATABASE=fkn,DB_USERNAME=fkn,DB_PASSWORD=<пароль>,DB_SSLMODE=require,SESSION_DRIVER=cookie,CACHE_STORE=database,QUEUE_CONNECTION=sync,LOG_CHANNEL=stderr,VIEW_COMPILED_PATH=/tmp/views,DB_INIT=1"
-```
+Сервисному аккаунту, который указан в ревизии, нужна роль `container-registry.images.puller` на реестр или каталог, чтобы скачать образ.
 
-Пароль БД и `APP_KEY` лучше передавать через секреты Yandex Lockbox:
+После первого успешного запуска миграций и сидов можно поставить `DB_INIT=0`, чтобы не выполнять инициализацию при каждом холодном старте.
 
-```bash
-  --secret "environment-variable=DB_PASSWORD,id=<id-секрета>,version-id=<id-версии>,key=password" \
-  --secret "environment-variable=APP_KEY,id=<id-секрета>,version-id=<id-версии>,key=app_key"
-```
-
-При старте контейнер сам выполняет `migrate --force` и `db:seed --force` (под
-`pg_advisory_lock`, чтобы параллельные холодные старты не конфликтовали; сидер использует
-`updateOrInsert`). После первичной инициализации можно поставить `DB_INIT=0`, чтобы ускорить
-холодные старты.
-
-Откройте сайт наружу и получите его URL:
+## 4. Публичный доступ и логи
 
 ```bash
 yc serverless container allow-unauthenticated-invoke fkn
-yc serverless container get --name fkn   # поле url
 ```
 
-Проверка: `curl -I <url>`. Логи — в консоли на вкладке контейнера или через
-`yc serverless container logs` (если команда недоступна — смотрите логи в консоли).
-При `504` на холодном старте увеличьте `--execution-timeout`.
+Проверка:
+
+```bash
+curl -I https://<CONTAINER_ID>.containers.yandexcloud.net
+```
+
+Логи удобнее смотреть в консоли: **Serverless Containers → контейнер → Логи**, либо через Cloud Logging:
+
+```bash
+yc logging read --resource-ids=<CONTAINER_ID> --since 1h
+```
+
+Если при холодном старте возвращается `504`, увеличьте `--execution-timeout` у ревизии.
