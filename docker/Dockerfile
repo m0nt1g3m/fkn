@@ -2,11 +2,7 @@ FROM php:8.4-fpm-bookworm
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        libpq-dev \
-        libzip-dev \
-        unzip \
-        nginx \
-        gettext-base \
+        libpq-dev libzip-dev unzip nginx \
     && docker-php-ext-install pdo_pgsql opcache \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/nginx/sites-enabled/default \
@@ -25,12 +21,13 @@ RUN composer dump-autoload --optimize --no-dev \
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /etc/nginx/templates \
     && chown -R www-data:www-data storage bootstrap/cache
 
-COPY docker/nginx.serverless.conf /etc/nginx/templates/default.conf.template
+COPY docker/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --chmod=0755 docker/php-entrypoint.sh /usr/local/bin/fkn-entrypoint
+
+RUN chmod -R o+rx /usr/local/bin /usr/sbin/nginx /usr/local/sbin/php-fpm 2>/dev/null || true
 
 EXPOSE 8080 9000
 
-# Use an explicit entrypoint and clear the CMD inherited from php-fpm base image.
 ENTRYPOINT ["/usr/local/bin/fkn-entrypoint"]
 CMD []
 STOPSIGNAL SIGTERM
