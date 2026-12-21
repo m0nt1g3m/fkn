@@ -26,8 +26,7 @@ RUN composer dump-autoload --optimize --no-dev \
     && chown -R www-data:www-data storage bootstrap/cache
 
 COPY docker/nginx.serverless.conf /etc/nginx/templates/default.conf.template
-COPY docker/php-entrypoint.sh /usr/local/bin/fkn-entrypoint
-RUN chmod +x /usr/local/bin/fkn-entrypoint
+COPY --chmod=0755 docker/php-entrypoint.sh /usr/local/bin/fkn-entrypoint
 
 EXPOSE 8080 9000
 
