@@ -9,7 +9,9 @@ RUN apt-get update \
         gettext-base \
     && docker-php-ext-install pdo_pgsql opcache \
     && rm -rf /var/lib/apt/lists/* \
-    && rm -f /etc/nginx/sites-enabled/default
+    && rm -f /etc/nginx/sites-enabled/default \
+    && ln -sf /dev/stdout /var/log/nginx/access.log \
+    && ln -sf /dev/stderr /var/log/nginx/error.log
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
@@ -23,11 +25,11 @@ RUN composer dump-autoload --optimize --no-dev \
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /etc/nginx/templates \
     && chown -R www-data:www-data storage bootstrap/cache
 
-COPY docker/nginx.conf /etc/nginx/templates/default.conf.template
+COPY docker/nginx.serverless.conf /etc/nginx/templates/default.conf.template
 COPY docker/php-entrypoint.sh /usr/local/bin/fkn-entrypoint
 RUN chmod +x /usr/local/bin/fkn-entrypoint
 
-EXPOSE 8080
+EXPOSE 8080 9000
 
 # Use an explicit entrypoint and clear the CMD inherited from php-fpm base image.
 ENTRYPOINT ["/usr/local/bin/fkn-entrypoint"]

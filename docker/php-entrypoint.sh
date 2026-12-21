@@ -4,8 +4,6 @@ set -eu
 : "${APP_KEY:?APP_KEY environment variable is required}"
 : "${DB_HOST:?DB_HOST environment variable is required}"
 
-export PORT="${PORT:-8080}"
-
 compiled_view_path="${VIEW_COMPILED_PATH:-/var/www/html/storage/framework/views}"
 mkdir -p "$compiled_view_path"
 chown -R www-data:www-data "$compiled_view_path"
@@ -81,27 +79,49 @@ if [ "${DB_INIT:-1}" = "1" ]; then
     done
 fi
 
-envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
-
 php_fpm_bin="$(command -v php-fpm || true)"
-nginx_bin="$(command -v nginx || true)"
 
 if [ -z "$php_fpm_bin" ]; then
     echo "php-fpm executable not found in PATH" >&2
     exit 1
 fi
+
+# Compose/VPS runs nginx as a separate container, so only serve FastCGI here.
+# Serverless Containers injects PORT and expects the image to listen on it directly.
+if [ -z "${PORT:-}" ]; then
+    exec "$php_fpm_bin" -F
+fi
+
+case "$PORT" in
+    ''|*[!0-9]*)
+        echo "PORT must be numeric, got: $PORT" >&2
+        exit 1
+        ;;
+esac
+
+export PORT
+
+nginx_bin="$(command -v nginx || true)"
 if [ -z "$nginx_bin" ]; then
     echo "nginx executable not found in PATH" >&2
     exit 1
 fi
 
+envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
+
 "$php_fpm_bin" -t
 "$nginx_bin" -t
 
-shutdown() {
-    "$nginx_bin" -s quit >/dev/null 2>&1 || true
-}
-trap shutdown TERM INT
-
 "$php_fpm_bin" -D
+
+i=0
+while ! php -r 'exit(@fsockopen("127.0.0.1", 9000) ? 0 : 1);' 2>/dev/null; do
+    i=$((i + 1))
+    if [ "$i" -ge 50 ]; then
+        echo "php-fpm did not start listening on port 9000" >&2
+        exit 1
+    fi
+    sleep 0.1
+done
+
 exec "$nginx_bin" -g "daemon off;"
