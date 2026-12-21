@@ -6,9 +6,12 @@ set -eu
 
 echo "Entrypoint running as uid=$(id -u) gid=$(id -g)" >&2
 
+# Blade compiled views must not live in /tmp in Serverless sandbox environments.
+export VIEW_COMPILED_PATH=/var/www/html/storage/framework/views
+
 # Права на storage — только если мы root
 if [ "$(id -u)" = "0" ]; then
-    mkdir -p "${VIEW_COMPILED_PATH:-/var/www/html/storage/framework/views}"
+    mkdir -p "$VIEW_COMPILED_PATH"
     chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache 2>/dev/null || true
 fi
 
