@@ -4,6 +4,9 @@ set -eu
 : "${APP_KEY:?APP_KEY environment variable is required}"
 : "${DB_HOST:?DB_HOST environment variable is required}"
 
+echo "Entrypoint running as uid=$(id -u) gid=$(id -g)" >&2
+
+# Права на storage — только если мы root
 if [ "$(id -u)" = "0" ]; then
     mkdir -p "${VIEW_COMPILED_PATH:-/var/www/html/storage/framework/views}"
     chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache 2>/dev/null || true
@@ -24,17 +27,16 @@ if [ "${DB_INIT:-1}" = "1" ]; then
     [ "${DB_SEED:-1}" = "1" ] && /usr/local/bin/php /var/www/html/artisan db:seed --force || true
 fi
 
-# Режим 1: Compose/VPS — только php-fpm
+# Режим Compose/VPS — только php-fpm
 if [ -z "${PORT:-}" ]; then
     exec php-fpm -F
 fi
 
-# Режим 2: Serverless — nginx + php-fpm
+# Режим Serverless — nginx + php-fpm на $PORT
 case "$PORT" in
     ''|*[!0-9]*) echo "PORT must be numeric, got: $PORT" >&2; exit 1 ;;
 esac
 
-# Подставляем PORT и адрес FastCGI
 sed -e "s/__PORT__/${PORT}/g" \
     -e "s/__FASTCGI__/127.0.0.1:9000/g" \
     /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
