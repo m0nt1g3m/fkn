@@ -22,5 +22,5 @@ RUN chmod +x /usr/local/bin/fkn-entrypoint
 
 EXPOSE 9000
 
-ENTRYPOINT ["fkn-entrypoint"]
-CMD ["php-fpm"]
+ENTRYPOINT ["/usr/local/bin/fkn-entrypoint"]
+CMD ["/usr/local/sbin/php-fpm"]
