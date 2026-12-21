@@ -24,7 +24,7 @@ RUN composer dump-autoload --optimize --no-dev \
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /etc/nginx/templates \
     && chown -R www-data:www-data storage bootstrap/cache
 
-COPY docker/nginx.conf /etc/nginx/templates/default.conf.template
+COPY docker/nginx.serverless.conf /etc/nginx/templates/default.conf.template
 COPY --chmod=0755 docker/php-entrypoint.sh /usr/local/bin/fkn-entrypoint
 
 # Права для sandbox-пользователя на случай, если среда всё же не даст root
