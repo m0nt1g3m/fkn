@@ -1,9 +1,15 @@
 FROM php:8.4-fpm-bookworm
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libpq-dev libzip-dev unzip \
+    && apt-get install -y --no-install-recommends \
+        libpq-dev \
+        libzip-dev \
+        unzip \
+        nginx \
+        gettext-base \
     && docker-php-ext-install pdo_pgsql opcache \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/nginx/sites-enabled/default
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
@@ -14,13 +20,13 @@ RUN composer install --no-dev --prefer-dist --no-interaction --no-progress --no-
 
 COPY . ./
 RUN composer dump-autoload --optimize --no-dev \
-    && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
+    && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache /etc/nginx/templates \
     && chown -R www-data:www-data storage bootstrap/cache
 
+COPY docker/nginx.conf /etc/nginx/templates/default.conf.template
 COPY docker/php-entrypoint.sh /usr/local/bin/fkn-entrypoint
 RUN chmod +x /usr/local/bin/fkn-entrypoint
 
-EXPOSE 9000
+EXPOSE 8080
 
-ENTRYPOINT ["/usr/local/bin/fkn-entrypoint"]
-CMD ["/usr/local/sbin/php-fpm"]
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/fkn-entrypoint"]

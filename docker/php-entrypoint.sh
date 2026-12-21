@@ -4,12 +4,14 @@ set -eu
 : "${APP_KEY:?APP_KEY environment variable is required}"
 : "${DB_HOST:?DB_HOST environment variable is required}"
 
+export PORT="${PORT:-8080}"
+
 compiled_view_path="${VIEW_COMPILED_PATH:-/var/www/html/storage/framework/views}"
 mkdir -p "$compiled_view_path"
 chown -R www-data:www-data "$compiled_view_path"
 
 run_db_init() {
-    php <<'PHP'
+    /usr/local/bin/php <<'PHP'
 <?php
 require '/var/www/html/vendor/autoload.php';
 $app = require '/var/www/html/bootstrap/app.php';
@@ -79,4 +81,7 @@ if [ "${DB_INIT:-1}" = "1" ]; then
     done
 fi
 
-exec docker-php-entrypoint "$@"
+envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
+
+/usr/local/sbin/php-fpm -D
+exec /usr/sbin/nginx -g "daemon off;"
