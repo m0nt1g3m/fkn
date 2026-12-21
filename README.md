@@ -1,22 +1,18 @@
 # Тихий — интернет-магазин на Laravel
 
-Laravel-приложение с PostgreSQL, Nginx и PHP-FPM. Проект можно запустить двумя способами:
+Laravel-приложение с PostgreSQL, Nginx и PHP-FPM. Проект запускается на сервере (VPS) через Docker Compose.
 
-- **на сервере (VPS) через Docker Compose** — приложение и PostgreSQL в отдельных контейнерах;
-- **в Yandex Serverless Containers** — один контейнер с приложением и внешняя Managed PostgreSQL.
-
-В обоих случаях используется один и тот же `docker/Dockerfile`.
+Схема рассчитана на VPS/Docker Compose. Yandex Serverless Containers запускает один контейнер, поэтому для него потребовалась бы отдельная сборка Nginx и PHP-FPM в одном образе.
 
 ## Состав
 
-- `app` — Nginx + PHP 8.4-FPM + Laravel в одном образе. Внутри контейнера приложение слушает порт `8080`.
+- `nginx` — Nginx 1.27, принимает HTTP-запросы на порту `80` и передаёт PHP-запросы в `php:9000`.
+- `php` — PHP 8.4-FPM с Laravel. При старте автоматически выполняет миграции и заполняет каталог товарами (entrypoint `docker/php-entrypoint.sh`).
 - `db` — PostgreSQL 16. Данные хранятся в Docker-томе `pgdata`.
-
-При старте `app` автоматически выполняет миграции и заполняет каталог товарами. Это делает entrypoint `docker/php-entrypoint.sh`.
 
 ---
 
-# Вариант 1. Запуск на сервере (VPS)
+# Запуск на сервере (VPS)
 
 ## Требования
 
@@ -162,17 +158,18 @@ docker compose config --quiet
 docker compose up -d --build
 ```
 
-Первый запуск занимает несколько минут: собирается образ, запускается PostgreSQL, затем `app` выполняет миграции и сиды.
+Первый запуск занимает несколько минут: собирается образ, запускается PostgreSQL, затем `php` выполняет миграции и сиды.
 
 Проверить состояние:
 
 ```bash
 docker compose ps
-docker compose logs -f app
+docker compose logs -f nginx
+docker compose logs -f php
 docker compose logs -f db
 ```
 
-Оба сервиса должны быть `Up`, у `db` — статус `healthy`. Если сайт сразу отдаёт `502`, подождите несколько секунд, пока `app` завершит миграции.
+Все три сервиса должны быть `Up`, у `db` и `php` — статус `healthy`. Если сайт сразу отдаёт `502`, подождите несколько секунд, пока `php` завершит миграции; `nginx` начнёт проксировать запросы после готовности `php`.
 
 Проверить приложение с сервера:
 
@@ -209,7 +206,7 @@ DB_INIT=0
 docker compose up -d
 ```
 
-Если позже появились новые миграции, временно верните `DB_INIT=1` и перезапустите `app`.
+Если позже появились новые миграции, временно верните `DB_INIT=1` и перезапустите `php`.
 
 ## 6. Остановка и удаление
 
@@ -273,99 +270,5 @@ cat backup-YYYY-MM-DD.sql | docker compose exec -T db psql -U fkn -d fkn
   docker compose up -d --force-recreate
   ```
 
-- **Нужно посмотреть ошибки Laravel** — `docker compose logs -f app`.
-
----
-
-# Вариант 2. Yandex Serverless Containers
-
-В Serverless Containers используется **только контейнер приложения**. PostgreSQL выносится в Yandex Managed Service for PostgreSQL.
-
-Важно: **файл `.env` в этом варианте не используется**. Он исключён из Docker-образа, а все параметры передаются переменными окружения ревизии контейнера (или секретами Lockbox).
-
-## 1. Сборка и push образа
-
-```bash
-REGISTRY_ID=<ID_РЕЕСТРА>
-IMAGE=cr.yandex/$REGISTRY_ID/fkn:latest
-
-docker buildx build \
-  --platform linux/amd64 \
-  --provenance=false \
-  --sbom=false \
-  --output type=docker \
-  -f docker/Dockerfile \
-  -t "$IMAGE" \
-  .
-
-docker push "$IMAGE"
-```
-
-Для авторизации Docker в Container Registry:
-
-```bash
-yc container registry configure-docker
-```
-
-`docker push` выполняйте **без `sudo`**: credential helper `yc` настраивается в домашнем каталоге пользователя, а не в `/root`.
-
-## 2. Managed PostgreSQL
-
-1. Создайте кластер Managed Service for PostgreSQL.
-2. Создайте базу `fkn` и пользователя `fkn`.
-3. Возьмите FQDN хоста-мастера.
-4. Для подключения из Serverless Containers используйте порт `6432` (пулер Odyssey) и `DB_SSLMODE=require`.
-5. Если контейнер работает в VPC, разрешите входящий TCP `6432` из `198.19.0.0/16` в группе безопасности кластера.
-
-## 3. Переменные ревизии
-
-Пример переменных для ревизии:
-
-```env
-APP_NAME=Tiho
-APP_ENV=production
-APP_DEBUG=false
-APP_KEY=base64:СГЕНЕРИРОВАННЫЙ_КЛЮЧ
-APP_URL=https://<CONTAINER_ID>.containers.yandexcloud.net
-
-DB_CONNECTION=pgsql
-DB_HOST=<FQDN_ХОСТА_MANAGED_POSTGRESQL>
-DB_PORT=6432
-DB_DATABASE=fkn
-DB_USERNAME=fkn
-DB_PASSWORD=<ПАРОЛЬ>
-DB_SSLMODE=require
-
-SESSION_DRIVER=cookie
-CACHE_STORE=database
-QUEUE_CONNECTION=sync
-LOG_CHANNEL=stderr
-VIEW_COMPILED_PATH=/tmp/views
-DB_INIT=1
-```
-
-`PORT` вручную задавать не нужно: его выставляет платформа Serverless Containers.
-
-Сервисному аккаунту, который указан в ревизии, нужна роль `container-registry.images.puller` на реестр или каталог, чтобы скачать образ.
-
-После первого успешного запуска миграций и сидов можно поставить `DB_INIT=0`, чтобы не выполнять инициализацию при каждом холодном старте.
-
-## 4. Публичный доступ и логи
-
-```bash
-yc serverless container allow-unauthenticated-invoke fkn
-```
-
-Проверка:
-
-```bash
-curl -I https://<CONTAINER_ID>.containers.yandexcloud.net
-```
-
-Логи удобнее смотреть в консоли: **Serverless Containers → контейнер → Логи**, либо через Cloud Logging:
-
-```bash
-yc logging read --resource-ids=<CONTAINER_ID> --since 1h
-```
-
-Если при холодном старте возвращается `504`, увеличьте `--execution-timeout` у ревизии.
+- **`502 Bad Gateway`** — контейнер `php` ещё не готов или завершился с ошибкой. Проверьте `docker compose ps` и `docker compose logs -f php`.
+- **Нужно посмотреть ошибки Nginx или Laravel** — `docker compose logs -f nginx` или `docker compose logs -f php`.

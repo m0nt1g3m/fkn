@@ -1,18 +1,8 @@
 #!/bin/sh
 set -eu
 
-PORT="${PORT:-8080}"
-case "$PORT" in
-    ''|*[!0-9]*)
-        echo "PORT must be numeric, got: $PORT" >&2
-        exit 1
-        ;;
-esac
-
 : "${APP_KEY:?APP_KEY environment variable is required}"
 : "${DB_HOST:?DB_HOST environment variable is required}"
-
-sed "s/__PORT__/${PORT}/g" /etc/nginx/fkn-site.conf.template > /etc/nginx/conf.d/default.conf
 
 compiled_view_path="${VIEW_COMPILED_PATH:-/var/www/html/storage/framework/views}"
 mkdir -p "$compiled_view_path"
@@ -89,12 +79,4 @@ if [ "${DB_INIT:-1}" = "1" ]; then
     done
 fi
 
-php-fpm &
-i=0
-while ! php -r 'exit(@fsockopen("127.0.0.1", 9000) ? 0 : 1);'; do
-    i=$((i + 1))
-    [ "$i" -ge 50 ] && break
-    sleep 0.1
-done
-
-exec nginx -g 'daemon off;'
+exec docker-php-entrypoint "$@"
