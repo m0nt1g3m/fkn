@@ -83,5 +83,25 @@ fi
 
 envsubst '${PORT}' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf
 
-/usr/local/sbin/php-fpm -D
-exec /usr/sbin/nginx -g "daemon off;"
+php_fpm_bin="$(command -v php-fpm || true)"
+nginx_bin="$(command -v nginx || true)"
+
+if [ -z "$php_fpm_bin" ]; then
+    echo "php-fpm executable not found in PATH" >&2
+    exit 1
+fi
+if [ -z "$nginx_bin" ]; then
+    echo "nginx executable not found in PATH" >&2
+    exit 1
+fi
+
+"$php_fpm_bin" -t
+"$nginx_bin" -t
+
+shutdown() {
+    "$nginx_bin" -s quit >/dev/null 2>&1 || true
+}
+trap shutdown TERM INT
+
+"$php_fpm_bin" -D
+exec "$nginx_bin" -g "daemon off;"

@@ -29,4 +29,7 @@ RUN chmod +x /usr/local/bin/fkn-entrypoint
 
 EXPOSE 8080
 
-ENTRYPOINT ["/bin/sh", "/usr/local/bin/fkn-entrypoint"]
+# Use an explicit entrypoint and clear the CMD inherited from php-fpm base image.
+ENTRYPOINT ["/usr/local/bin/fkn-entrypoint"]
+CMD []
+STOPSIGNAL SIGTERM
